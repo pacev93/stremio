@@ -1,40 +1,35 @@
 {
-  "version": "1.2.2",
+  "version": "1.2.3",
   "upstream": "stremio-origin/webos",
   "upstreamVersion": "1.2.1",
   "upstreamCommit": "e1e99aaa8f97377f98ad588c192db43072861fc5",
-  "sourceCommit": "d6724911166e9d935cbea69f832622d737614963",
-  "previousSourceCommit": "2c1f9e17c9037bd7661b1b0957cf4361090e7b9a",
-  "previousHomebrewCommit": "32959389713c0668a5df4bbd9a285e818d90d6a7",
+  "sourceCommit": "73f7b9d4bfeb7f12fdb8a966fc8b415be829e2db",
+  "previousSourceCommit": "d6724911166e9d935cbea69f832622d737614963",
+  "previousHomebrewCommit": "e825ff7da18211c6a7ba5e8a1e2aae674ed2dd44",
   "upstreamIpkSha256": "c67fd17c3e72a0a11a8f5c65a706a32520ebd50a0d0a4027ef3e69ffb0e971f4",
   "upstreamBinarySha256": "c5d9575a7e20e1c1c6a3f434b1c146a3dda6729144490e82e4d9ab8270e89330",
   "binarySha256": "eed9f1f45fdc3ab2623b848c6ebcf2e91357a37804d0d7ac9752e828dffc0ee2",
-  "ipkSha256": "02253c53b4eaa0ef57af8ceaa5061e004a694791d43b07270b8ba04ed46ca782",
-  "ipkBytes": 9838438,
+  "ipkSha256": "fb82f10f957915acfb5d65fbfb93ac20a6436a7e4ae5d42230275af416aae796",
+  "ipkBytes": 9868362,
   "productionSourceChanges": [
-    "src/screens/player.c: only explicit DTS Convert mode attempts conversion of the current selected track before automatic fallback.",
-    "pkg/appinfo.json: version bump to 1.2.2; original app ID retained."
+    "Only explicit DTS Convert mode attempts conversion of current selected track before automatic fallback.",
+    "Version bump to 1.2.3, same app ID."
   ],
-  "packagingMethod": "Original verified official IPK. Minimal ARM control-flow patch equivalent to the source change, original opaque binary data, libraries, and assets left byte-identical; ELF file offsets adjusted while retaining all existing virtual addresses. No private configuration read or extracted.",
-  "applicationPayloadChanges": [
-    "stremioorigin (DTS priority branch plus relocated file offsets, no other original code modified)",
-    "appinfo.json (version)",
-    "packageinfo.json (version)"
-  ],
-  "controlChanges": [
-    "Version",
-    "Installed-Size"
-  ],
+  "packagingMethod": "Original verified official IPK. Minimal ARM control-flow patch equivalent to the source change, original opaque binary data, libraries and assets unchanged. The executable is byte-identical to 1.2.2. Preserve original ares-package AR headers, nonzero timestamps, gzip headers and raw tar member headers; only size/checksums/version changed as needed.",
+  "knownIssue": "1.2.2 received -5 ipk verified failed on LG CX. GNU ar deterministic container had slash-suffixed member names, epoch timestamps and different mode formatting compared with both original and previous working-format IPKs. This release restores original header format. TV confirmation pending.",
   "validation": {
-    "sourceBaseline": "unwanted track-switch reproduced",
     "sourcePolicyScenarios": 8,
     "armControlFlowScenarios": 108,
+    "sourceBaseline": "unwanted track-switch reproduced",
     "archiveDataEntries": 2357,
     "archiveEntryModesAndMetadata": "passed",
     "unchangedOriginalOpaqueBytes": "passed",
     "elfRelocationAdjacency": "passed",
+    "originalArAndGzipHeaders": "passed",
+    "previousPatchedExecutableByteIdentical": true,
+    "tarExtractionChecks": "passed",
+    "tvInstallationValidated": false,
     "tvPlaybackValidated": false,
-    "fullSourceBuild": false,
-    "scope": "Controlled source and ARM instruction-level tests with original media/codec call boundaries stubbed; actual LG CX playback not verified."
+    "scope": "Player tests carried forward from identical executable; packaging validation local, not on TV."
   }
 }

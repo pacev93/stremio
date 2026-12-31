@@ -19,7 +19,7 @@ FILE_INSERT=0x445130
 INSERT_SIZE=0x10000
 APP='usr/palm/applications/tv.stremioorigin.app/'
 PACKAGE='usr/palm/packages/tv.stremioorigin.app/packageinfo.json'
-OLD=b'1.2.1'; NEW=b'1.2.2'
+OLD=b'1.2.1'; NEW=b'1.2.3'
 
 def sha(x): return hashlib.sha256(x).hexdigest()
 def branch(src,dst,cond=14,link=False):
@@ -74,39 +74,69 @@ def replace_version(data):
     return data.replace(OLD,NEW)
 
 def tar_update(tarbytes, *, is_control=False):
-    inp=tarfile.open(fileobj=io.BytesIO(tarbytes),mode='r:gz'); b=io.BytesIO(); changed=[]
-    with gzip.GzipFile(fileobj=b,mode='wb',mtime=0,compresslevel=9) as gz:
-        with tarfile.open(fileobj=gz,mode='w',format=tarfile.GNU_FORMAT) as out:
-            for m in inp:
-                dat=inp.extractfile(m).read() if m.isfile() else None
-                filename=m.name.removeprefix('./')
-                if is_control and filename=='control':
-                    assert dat.count(b'Version: '+OLD)==1
-                    dat=dat.replace(b'Version: '+OLD,b'Version: '+NEW)
-                    # Increase Installed-Size by exactly the added on-disk executable bytes.
-                    dat=dat.replace(b'Installed-Size: 23927220',b'Installed-Size: 23992756')
-                    changed.append(filename)
-                elif not is_control and filename==APP+'stremioorigin':
-                    dat=patch_elf(dat);changed.append(filename)
-                elif not is_control and filename in [APP+'appinfo.json',PACKAGE]:
-                    dat=replace_version(dat);changed.append(filename)
-                if dat is not None: m.size=len(dat)
-                out.addfile(m,io.BytesIO(dat) if dat is not None else None)
+    # Preserve the original tar headers (including positive mtimes and webOS
+    # permissions), changing only the modified file's size and checksum.
+    import zlib
+    assert tarbytes[:4] == b'\x1f\x8b\x08\x00'  # original has a plain 10-byte gzip header
+    raw=gzip.decompress(tarbytes); out=bytearray(); pos=0; changed=[]
+    while pos+512<=len(raw):
+        h=bytearray(raw[pos:pos+512])
+        if not any(h):
+            assert not any(raw[pos:]);break
+        size=int(h[124:136].strip(b'\x00 '),8)
+        padded=(size+511)//512*512
+        filename=bytes(h[:100]).rstrip(b'\x00').decode('utf-8','replace').removeprefix('./')
+        data=raw[pos+512:pos+512+size]; dat=data
+        if is_control and filename=='control':
+            assert dat.count(b'Version: '+OLD)==1
+            dat=dat.replace(b'Version: '+OLD,b'Version: '+NEW)
+            dat=dat.replace(b'Installed-Size: 23927220',b'Installed-Size: 23992756')
+        elif not is_control and filename==APP+'stremioorigin':
+            dat=patch_elf(dat)
+        elif not is_control and filename in [APP+'appinfo.json',PACKAGE]:
+            dat=replace_version(dat)
+        if dat==data:
+            out.extend(raw[pos:pos+512+padded])
+        else:
+            changed.append(filename)
+            if len(dat)!=size:
+                h[124:136]=f'{len(dat):011o}'.encode()+b'\x00'
+            h[148:156]=b'        '
+            h[148:156]=f'{sum(h):06o}'.encode()+b'\x00 '
+            out.extend(h);out.extend(dat);out.extend(b'\0'*(-len(dat)%512))
+        pos+=512+padded
     expected=['control'] if is_control else [APP+'stremioorigin',APP+'appinfo.json',PACKAGE]
     assert sorted(changed)==sorted(expected),(changed,expected)
-    return b.getvalue()
+    out.extend(b'\0'*1024);out.extend(b'\0'*(-len(out)%10240))
+    # Keep the original nonzero gzip timestamp and header. Standard raw DEFLATE
+    # and explicitly computed CRC32/ISIZE form the new valid gzip stream.
+    compressor=zlib.compressobj(6,zlib.DEFLATED,-15)
+    result=tarbytes[:10]+compressor.compress(out)+compressor.flush()+struct.pack('<II',zlib.crc32(out),len(out)&0xffffffff)
+    assert gzip.decompress(result)==bytes(out)
+    return result
+
+def repack(raw):
+    # webOS 5.x pkgverifier can reject GNU ar archives (slash-suffixed member
+    # names, deterministic epoch timestamps). Keep the original ares-package
+    # ar headers verbatim, updating member lengths only, and the original pad.
+    assert raw[:8]==b'!<arch>\n';out=bytearray(raw[:8]);pos=8;names=[]
+    while pos<len(raw):
+        h=bytearray(raw[pos:pos+60]);assert h[58:60]==b'`\n'
+        name=bytes(h[:16]).decode().strip();names.append(name)
+        n=int(h[48:58]);data=raw[pos+60:pos+60+n]
+        if name in ('control.tar.gz','data.tar.gz'):
+            data=tar_update(data,is_control=name=='control.tar.gz')
+        elif name!='debian-binary': raise ValueError(name)
+        h[48:58]=str(len(data)).encode().ljust(10,b' ')
+        out.extend(h);out.extend(data)
+        if len(data)%2:out.extend(b'\n')
+        pos+=60+n+(n%2)
+    assert names==['debian-binary','control.tar.gz','data.tar.gz']
+    return bytes(out)
 
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('original',type=pathlib.Path);ap.add_argument('output',type=pathlib.Path);args=ap.parse_args()
-    assert sha(args.original.read_bytes())==UPSTREAM_IPK_SHA,'official package checksum mismatch'
-    import tempfile
-    with tempfile.TemporaryDirectory() as d:
-        d=pathlib.Path(d)
-        for name in ['debian-binary','control.tar.gz','data.tar.gz']:
-            (d/name).write_bytes(subprocess.check_output(['ar','p',str(args.original.resolve()),name]))
-        for name in ['control.tar.gz','data.tar.gz']:
-            p=d/name;p.write_bytes(tar_update(p.read_bytes(),is_control=name=='control.tar.gz'))
-        outfile=d/'patched.ipk';subprocess.run(['ar','rcD',str(outfile),'debian-binary','control.tar.gz','data.tar.gz'],cwd=d,check=True)
-        args.output.write_bytes(outfile.read_bytes())
+    raw=args.original.read_bytes();assert sha(raw)==UPSTREAM_IPK_SHA,'official package checksum mismatch'
+    args.output.write_bytes(repack(raw))
     print('IPK SHA-256:',sha(args.output.read_bytes()))
 if __name__=='__main__': main()
