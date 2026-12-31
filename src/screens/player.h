@@ -17,6 +17,7 @@ void player_close(void);
 int  player_waiting(void);
 /* "Play the best stream automatically": the title art and the wait line at once, Back cancels, the pick plays */
 void player_choose_best(const char *type, const char *id, const char *vid);
+void player_cast_best(const char *type, const char *id, const char *vid, double pos); /* a phone's playbest: the same choice, then from pos (0: from the start) */
 int  player_open(void);
 int  player_nerd_lines(char (*out)[120], int max); /* Stats for nerds: what plays and how */
 int  player_art_full(void);
@@ -46,8 +47,37 @@ int  player_paused(void);
 void player_next_subs(const char *const *urls, const char *const *langs, int n);
 void player_next_art(const char *name, const char *poster, const char *bg, const char *logo); /* the next play's title and pictures while its details load (a phone's) */
 void player_play_at(const Stream *s, const char *type, const char *id, const char *vid, double pos);
+void player_next_src(const char *label, int downloaded); /* the next play's source, said top left with the controls (as a torrent's peers): "Direct link · site", "Downloaded on your phone" (downloaded: a check, not a dot); "" none */
 void player_cast(int cmd, double pos);
 int  player_cast_state(double *pos, double *dur, char *title, int cap);
-char *player_cast_tracks(int requested);                      /* requested=0: read-only polling; otherwise explicitly load track lists */
+int  player_cast_previews(int *pct, int *target, int *eta); /* waiting for the seek previews: 1 and how far, else 0 */
+int player_cast_sync(char *st, int cap);  /* Sync for a phone's remote: 1 running, 0 done, -1 nothing to tell */
+const char *player_p2p_line(void);       /* a torrent's peers and speed ("" when none) */
+void player_cast_chips(void *arr);         /* the info line's chips into a cJSON array, for a phone's remote */
+void player_cast_info(char *out, int cap); /* the stream in a few words, for a phone's remote */
+void player_cast_ident(char *type, int tc, char *id, int ic, char *vid, int vc); /* what plays (a phone's remote follows it) */
+char *player_cast_tracks(void);                               /* the subtitles and audio as a "tracks" message (malloc'd), NULL when nothing plays */
 void player_cast_track(const char *kind, const char *id, int ms); /* "sub" id|"off", "audio" id, "subdelay" ms: as a pick in the trays */   /* a film open, its picture up and paused */
+void player_title_hint(const Item *it);
+void player_quiet_next(void);
+void player_adopt_next(const char *src, float x, float y, float w, float h, float radius); /* the next play is the preview playing in that box: taken as it plays, grown to the screen */
+int player_page_morphing(void); /* a preview growing to the screen or back into its box: the page under it is still, drawn once */
+float player_page_alpha(void);  /* the page under the player: faded as a preview grows */
+void player_zap_begin(void);   /* switching channels full screen: the picture fades to black until the next one runs */
+void player_zap_end(void);     /* the switch found nothing: the old picture fades back */   /* the next play is a switch of channel: no art while it loads (the corner pill says it) */ /* a channel's name and pictures from its card, until its details come */
+/* ---- the Player studio's previews (screens/pstudio.c): the player's own drawing, over the film paused under the
+   studio or, with no film (the studio opened from Settings), over a still with a sample film's state ---- */
+void player_studio_enter(void);            /* over the film: it pauses, the tray and the controls step away */
+void player_studio_leave(int quiet);       /* the player as it was: the subtitle tray on Customise, playing again if it was (quiet: it is closing) */
+int  player_studio_film(void);             /* a film is under the studio */
+const char *player_studio_art(void);       /* that film's backdrop ("" none) */
+const char *player_studio_id(void);        /* that film's id ("" none) */
+int  player_studio_sub_fixed(void);        /* the film's subtitles take no style: 1 pictures, 2 drawn by the TV (0 they do, or none) */
+int  player_studio_arabic(void);           /* the subtitles shown are Arabic (the film's, else the app's language or the default subtitles') */
+void player_studio_subs(float a, int styledRow);              /* Subtitles: the sample cue (the film's own lines when it shows some) */
+void player_studio_seek(float a, unsigned tex, float asp);    /* Seek bar: the bar and a scrub, its sample previews cut from that still */
+void player_studio_prompt_place(float *right, float *bottom); /* where the next-up card and the skip pill stand */
+float player_studio_fill(double t);                           /* their countdown's curve (0..1) */
+void player_link_from(int phone);   /* the next play is a link: typed here (0) or sent from the phone page (1): its loader says so */
+int  player_closing(void);         /* open, and on its way out */
 #endif

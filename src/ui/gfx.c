@@ -21,6 +21,8 @@ static Vtx vtx[MAX_VTX];
 static unsigned frameCounter;
 static void pool_age(void);
 static int tgtOn, scrDirty, midSwitch; /* development: offscreen targets begun after the screen was drawn to (each makes the GPU store the screen and load it again) */
+static int sd; /* targets begun and not yet ended */
+static GLuint curFbo; /* the framebuffer drawn into now (the screen's, or a target's) */
 static GLuint screenFbo;   /* what "the screen" is: 0, or an offscreen picture when the window is hidden (the Mac preview in the background) */
 static int nvtx;
 
@@ -89,7 +91,7 @@ static const char *FS_GLARE =
   "  gl_FragColor = vec4(vCol.rgb, vCol.a * a * b); }\n";
 /* liquid glass over a blurred picture of what is behind it: towards the edge the picture is drawn in as by a lens (the
    pull grows as the square of the nearness to the edge), red pulled more and blue less (a wide fringe), the bent edge leaning violet,
-   the colours made 60% richer and a little lighter; a moving spot of light (vCol.rg where on the box, vCol.b how strong) bends the picture under it as a small lens, with its own fringe. vPar = radius, uv per unit down, pull in units, uv per unit across */
+   the colours made 60% richer and a little lighter; a moving spot of light (vCol.rg where on the box, vCol.b how strong, half of it: 0..2) bends the picture under it as a small lens, with its own fringe. vPar = radius, uv per unit down, pull in units, uv per unit across */
 static const char *FS_LIQUID =
   "uniform sampler2D uTex;\n"
   "void main(){ float d = sdf(); float a = cover(d, 0.6 / uScale);\n"
@@ -98,7 +100,7 @@ static const char *FS_LIQUID =
   "  vec2 n = rel / max(vRect.zw, vec2(1.0)); n *= inversesqrt(dot(n, n) + 0.0001);\n"
   "  vec2 off = n * (vPar.z * e) * vec2(vPar.w, vPar.y);\n"
   "  vec2 sp = (vRect.xy - vRect.zw) + vCol.rg * 2.0 * vRect.zw; vec2 ds = vPos - sp; float sr = max(vRect.w, 1.0) * 1.5;\n"
-  "  float q = clamp(1.0 - dot(ds, ds) / (sr * sr) * 0.25, 0.0, 1.0); q *= q; float lens = vCol.b * q * q; off += ds * lens * 0.75 * vec2(vPar.w, vPar.y);\n" /* (the spot: (1 - t/4)^4 for exp(-t), no exp on this GPU) */
+  "  float q = clamp(1.0 - dot(ds, ds) / (sr * sr) * 0.25, 0.0, 1.0); q *= q; float lens = vCol.b * 2.0 * q * q; off += ds * lens * 0.75 * vec2(vPar.w, vPar.y);\n" /* (the spot: (1 - t/4)^4 for exp(-t), no exp on this GPU) */
   "  vec3 c = vec3(texture2D(uTex, vUv - off * 1.4).r, texture2D(uTex, vUv - off).g, texture2D(uTex, vUv - off * 0.6).b);\n"
   "  float l = dot(c, vec3(0.299, 0.587, 0.114)); c = clamp(mix(vec3(l), c, 1.6 + 0.5 * lens) * (1.08 + 0.15 * lens) + 0.025 + 0.02 * lens, 0.0, 1.0);\n"
   "  c = mix(c, c * vec3(1.03, 0.94, 1.1) + vec3(0.012, 0.0, 0.03), e * 0.45);\n"
@@ -200,9 +202,9 @@ static void apply_clip(void) {
 }
 void gfx_invalidate_state(void) { curProg = -1; curTex = 0; } /* someone else drew with raw GL: the next batch sets everything again */
 double gfx_flush_ms(int reset) { double v = flushN ? flushMs : 0; if (reset) { flushMs = 0; flushN = 0; } return v; }
-void gfx_set_screen_fbo(GLuint fbo) { screenFbo = fbo; }
+void gfx_set_screen_fbo(GLuint fbo) { if (curFbo == screenFbo) curFbo = fbo; screenFbo = fbo; }
 void gfx_begin(uint32_t c) {
-  glBindFramebuffer(GL_FRAMEBUFFER, screenFbo);
+  glBindFramebuffer(GL_FRAMEBUFFER, screenFbo); curFbo = screenFbo; sd = 0;
   scrDirty = 0; frameCounter++; pool_age(); vboCur = (vboCur + 1) % 3; glBindBuffer(GL_ARRAY_BUFFER, vbos[vboCur]); vboOff = 0; /* this frame's buffer: the GPU finished with it two frames ago */
   nvtx = 0; curProg = -1; curTex = 0; nclip = 0; nopac = 0; curOpac = 1; noff = 0; curOx = curOy = 0; nsc = 0; curSx = curSy = 1; drawCalls = quadsDrawn = 0; fillFrames++;
   glDisable(GL_SCISSOR_TEST);
@@ -222,6 +224,7 @@ static void xform(float *x, float *y) { *x = (*x - curSox) * curSx + curSox + cu
 void gfx_mirror_push(float cx) { float y = 0; xform(&cx, &y); mirM = cx; mirN = 1; } /* (the line taken where it is now: transforms pushed later move with the picture) */
 void gfx_mirror_pop(void) { mirN = 0; }
 int gfx_mirrored(void) { return mirN; }
+void gfx_mirror_span(float *x0, float *x1) { if (mirN) { float a = 2 * mirM - *x1, b = 2 * mirM - *x0; *x0 = a; *x1 = b; } } /* a span on the screen (after gfx_to_screen) where the mirror really puts it */
 static void mir(float *x0, float *x1) { if (mirN) { float a = 2 * mirM - *x1, b = 2 * mirM - *x0; *x0 = a; *x1 = b; } }
 static int sdfFull; static float sdfR[4]; static void mir(float *x0, float *x1);
 static float quadPad; /* the next quad's fourth parameter (vPar.w), then 0 again */
@@ -317,8 +320,13 @@ static uint32_t bilerp(uint32_t c00, uint32_t c10, uint32_t c01, uint32_t c11, f
 }
 /* the nine pieces over the rect grown by the corner's margin; colours are spread over the grown rect like the shader version's vertices */
 static float holeX, holeY, holeW, holeH; static int holeOn; /* an opaque box over a shadow: its middle piece under it is not drawn */
+/* shapes whose size changes every frame (a face growing, moving, breathing; a ring or shadow round it) are worked out in
+   the shader, not taken from the corner pieces: a piece is made for every whole pixel of radius, and a face in motion
+   made dozens a frame (its motion ran at a lower rate than the rest of the screen) */
+static int liveShapes;
+int gfx_live_shapes(int on) { int was = liveShapes; liveShapes = on; return was; }
 static int nine(int kind, float x, float y, float w, float h, float r, float t, float blur, uint32_t c00, uint32_t c10, uint32_t c01, uint32_t c11) {
-  static int off = -1; if (off < 0) off = getenv("SB_SDFSHAPES") != NULL; if (off) return 0;
+  static int off = -1; if (off < 0) off = getenv("SB_SDFSHAPES") != NULL; if (off || liveShapes) return 0;
   float hw = w * 0.5f, hh = h * 0.5f; if (r > hw) r = hw; if (r > hh) r = hh; if (r < 0) r = 0;
   const Corner *k = corner_get(kind, r, t, blur); if (!k) return 0;
   GLuint tex = atlas_tex(k->slot.page); stickyPage = k->slot.page;
@@ -338,7 +346,7 @@ static int nine(int kind, float x, float y, float w, float h, float r, float t, 
     float fx0 = (xs[i] - gx) / gw, fx1 = (xs[i + 1] - gx) / gw, fy0 = (ys[j] - gy) / gh, fy1 = (ys[j + 1] - gy) / gh;
     quad(P_ALPHA, tex, xs[i], ys[j], qw, qh, 0, 0, 0, 0,
          bilerp(c00, c10, c01, c11, fx0, fy0), bilerp(c00, c10, c01, c11, fx1, fy0), bilerp(c00, c10, c01, c11, fx0, fy1), bilerp(c00, c10, c01, c11, fx1, fy1),
-         us[i][0], vs[j][0], us[i][1], vs[j][1]);
+         mirN ? us[i][1] : us[i][0], vs[j][0], mirN ? us[i][0] : us[i][1], vs[j][1]); /* (mirrored: each piece lands on the other side, so it is turned too: its corner faces out again) */
   }
   return 1;
 }
@@ -352,6 +360,19 @@ void gfx_rect(float x, float y, float w, float h, uint32_t c) { if (invisible(c)
 void gfx_rrect(float x, float y, float w, float h, float r, uint32_t c) { if (invisible(c) || clipped_out(x, y, w, h)) return;
   if (r <= 0) { plain(x, y, w, h, c, c, c, c); return; }
   if (!nine(CK_FILL, x, y, w, h, r, 0, 0, c, c, c, c)) quad(P_SHAPE, 0, x, y, w, h, r, 0, 0, 1, c, c, c, c, 0, 0, 1, 1); }
+/* a see-through rounded box: what was drawn there is erased (alpha a: 1 clears it whole), so the video plane under the
+   window shows through it, its edges soft */
+void gfx_hole(float x, float y, float w, float h, float r, float a) {
+  if (a <= 0.003f || clipped_out(x, y, w, h)) return;
+#ifdef SB_MAC
+  { extern void video_mac_hole(float, float, float, float, float, float); video_mac_hole(x, y, w, h, r, a); return; } /* the preview has no plane under its window: the picture is drawn in the box */
+#endif
+  gfx_flush();
+  glBlendFuncSeparate(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
+  uint32_t c = BLACK_A((int)(255 * (a > 1 ? 1 : a))); if (r < 1) r = 1; /* (the shape program: a plain opaque fill would skip the blend) */
+  if (!nine(CK_FILL, x, y, w, h, r, 0, 0, c, c, c, c)) quad(P_SHAPE, 0, x, y, w, h, r, 0, 0, 1, c, c, c, c, 0, 0, 1, 1);
+  gfx_flush(); glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+}
 void gfx_rrect_v(float x, float y, float w, float h, float r, uint32_t t, uint32_t b) { if ((invisible(t) && invisible(b)) || clipped_out(x, y, w, h)) return;
   if (r <= 0) { plain(x, y, w, h, t, t, b, b); return; }
   if (!nine(CK_FILL, x, y, w, h, r, 0, 0, t, t, b, b)) quad(P_SHAPE, 0, x, y, w, h, r, 0, 0, 1, t, t, b, b, 0, 0, 1, 1); }
@@ -429,7 +450,7 @@ float gfx_tex_fade(GLuint t) {
   float x = (SDL_GetTicks() - fades[i].t0) / FADE_MS; if (x >= 1) { fades[i].tex = 0; return 1; }
   return 1 - (1 - x) * (1 - x); /* ease out */
 }
-void gfx_tex_free(GLuint t) { if (!t) return; if (curTex == t) gfx_flush(); if (fades[t % FADE_N].tex == t) fades[t % FADE_N].tex = 0; for (int i = 0; i < npool; i++) if (pool[i].t == t) { poolBytes -= (long)pool[i].w * pool[i].h * pool[i].ch; pool[i] = pool[--npool]; break; } gl_del(t); }
+void gfx_tex_free(GLuint t) { if (!t) return; if (curTex == t) { gfx_flush(); curTex = 0; } /* (its name is given out again at once: a new texture under it must be bound, never taken as bound) */ if (fades[t % FADE_N].tex == t) fades[t % FADE_N].tex = 0; for (int i = 0; i < npool; i++) if (pool[i].t == t) { poolBytes -= (long)pool[i].w * pool[i].h * pool[i].ch; pool[i] = pool[--npool]; break; } gl_del(t); }
 void gfx_tex_fade_forget(GLuint t) { if (fades[t % FADE_N].tex == t) fades[t % FADE_N].tex = 0; }
 static float spotU, spotV, spotK; /* the next liquid quad's moving spot (then none again) */
 void gfx_liquid_spot(float u, float v, float k) { spotU = u; spotV = v; spotK = k; }
@@ -437,9 +458,13 @@ void gfx_liquid(GLuint tex, float x, float y, float w, float h, float r, float p
   { static int no = -1; if (no < 0) no = getenv("SB_NOLIQ") != NULL; if (no) { spotK = 0; return; } } /* (development: the glass without its bend, to measure what it costs) */
   if (!tex || alpha <= 0.002f || curOpac <= 0.002f || clipped_out(x, y, w, h)) { spotK = 0; return; } /* (an invisible piece of glass costs nothing: the bar lifted away over a trailer) */
   float sx = (u1 - u0) / w, sy = (v1 - v0) / h; /* uv per layout unit, across and down (down may be negative) */
-  int cr = (int)(fminf(fmaxf(spotU, 0), 1) * 255), cg = (int)(fminf(fmaxf(spotV, 0), 1) * 255), cb = (int)(fminf(fmaxf(spotK, 0), 1) * 255); uint32_t c = RGBA(cr, cg, cb, (int)(255 * alpha)); spotK = 0;
+  int cr = (int)(fminf(fmaxf(spotU, 0), 1) * 255), cg = (int)(fminf(fmaxf(spotV, 0), 1) * 255), cb = (int)(fminf(fmaxf(spotK * 0.5f, 0), 1) * 255 + 0.5f); uint32_t c = RGBA(cr, cg, cb, (int)(255 * alpha)); spotK = 0;
   quadPad = sx * (curSx != 0 ? 1.0f / curSx : 1); quad(P_LIQUID, tex, x, y, w, h, r, sy * (curSy != 0 ? 1.0f / curSy : 1), pull * curSx, 0, c, c, c, c, u0, v0, u1, v1);
 }
+/* a picture whose tint glides from its left edge to its right (a picture melting into what is under it: one quad) */
+void gfx_image_h(GLuint tex, float x, float y, float w, float h, float r, uint32_t left, uint32_t right, float u0, float v0, float u1, float v1) {
+  if (!tex || (invisible(left) && invisible(right)) || clipped_out(x, y, w, h)) return;
+  quad(r > 0 ? P_IMAGE : P_PLAINIMG, tex, x, y, w, h, r, 0, 0, r > 0 ? 1 : 0, left, right, left, right, u0, v0, u1, v1); }
 void gfx_image(GLuint tex, float x, float y, float w, float h, float r, uint32_t tint, float u0, float v0, float u1, float v1) {
   if (!tex || invisible(tint) || clipped_out(x, y, w, h)) return;
   { float f = gfx_tex_fade(tex); if (f < 1) tint = col_alpha(tint, f); }
@@ -448,7 +473,8 @@ void gfx_image(GLuint tex, float x, float y, float w, float h, float r, uint32_t
     sdfFull = 1; sdfR[0] = x; sdfR[1] = y; sdfR[2] = w; sdfR[3] = h;
     float pr[4][4] = { { x, y, w, m }, { x, y + h - m, w, m }, { x, y + m, m, h - 2 * m }, { x + w - m, y + m, m, h - 2 * m } };
     for (int i = 0; i < 4; i++) { float px = pr[i][0], py = pr[i][1], pw = pr[i][2], ph = pr[i][3];
-      quad(P_IMAGE, tex, px, py, pw, ph, r, 0, 0, 1, tint, tint, tint, tint, u0 + (u1 - u0) * (px - x) / w, v0 + (v1 - v0) * (py - y) / h, u0 + (u1 - u0) * (px + pw - x) / w, v0 + (v1 - v0) * (py + ph - y) / h); }
+      float fa = (px - x) / w, fb = (px + pw - x) / w; if (mirN) { float t = 1 - fb; fb = 1 - fa; fa = t; } /* (mirrored: a side piece lands on the other side, the picture kept its way round: it shows that side's part) */
+      quad(P_IMAGE, tex, px, py, pw, ph, r, 0, 0, 1, tint, tint, tint, tint, u0 + (u1 - u0) * fa, v0 + (v1 - v0) * (py - y) / h, u0 + (u1 - u0) * fb, v0 + (v1 - v0) * (py + ph - y) / h); }
     sdfFull = 0;
     quad(P_PLAINIMG, tex, x + m, y + m, w - 2 * m, h - 2 * m, 0, 0, 0, 0, tint, tint, tint, tint, u0 + (u1 - u0) * m / w, v0 + (v1 - v0) * m / h, u1 - (u1 - u0) * m / w, v1 - (v1 - v0) * m / h);
     return; }
@@ -473,7 +499,7 @@ void gfx_alpha_tex(GLuint tex, float x, float y, float w, float h, uint32_t c) {
 
 /* ---- offscreen pictures ------------------------------------------------------------------- */
 int gfx_target_create(GfxTarget *t, int w, int h) {
-  memset(t, 0, sizeof *t);
+  gfx_flush(); memset(t, 0, sizeof *t); /* (what waits to be drawn, drawn with its own texture before another is bound) */
   glGenTextures(1, &t->tex); glBindTexture(GL_TEXTURE_2D, t->tex);
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL); treg_add(t->tex, w, h, 4);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -481,13 +507,13 @@ int gfx_target_create(GfxTarget *t, int w, int h) {
   glGenFramebuffers(1, &t->fbo); glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->tex, 0);
   int ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-  glBindFramebuffer(GL_FRAMEBUFFER, screenFbo);
-  if (curTex == t->tex) curTex = 0;
+  glBindFramebuffer(GL_FRAMEBUFFER, curFbo); /* (made while drawing into another: that one still drawn into) */
+  curTex = 0; /* (another texture is bound now: the next batch binds its own) */
   if (!ok) { fprintf(stderr, "[gfx] offscreen target %dx%d unavailable\n", w, h); gfx_target_free(t); return 0; }
   t->w = w; t->h = h; return 1;
 }
 void gfx_target_free(GfxTarget *t) { if (t->fbo) glDeleteFramebuffers(1, &t->fbo); if (t->tex) gfx_tex_free(t->tex); memset(t, 0, sizeof *t); }
-static struct { int on, surfW, surfH, nclip, nopac, noff, nsc; float scl, curOpac, curOx, curOy, curSx, curSy, curSox, curSoy; Clip curClip, clips[16]; float opac[16], offx[16], offy[16], scx[16], scy[16], sox[16], soy[16], scOx[16], scOy[16]; } saved;
+static struct { GLuint fbo; int on, surfW, surfH, nclip, nopac, noff, nsc; float scl, curOpac, curOx, curOy, curSx, curSy, curSox, curSoy; Clip curClip, clips[16]; float opac[16], offx[16], offy[16], scx[16], scy[16], sox[16], soy[16], scOx[16], scOy[16]; } savedS[4]; /* (targets drawn inside targets: each one's caller put back as it ends) */
 /* a blur pass: src (a target's texture, w x h texels) drawn over the whole of dst, blurred along one axis; spread
    scales the step (1 = adjacent texels) */
 void gfx_blur_pass(GfxTarget *dst, GLuint src, int w, int h, int vertical, float spread) {
@@ -502,24 +528,31 @@ void gfx_blur_pass(GfxTarget *dst, GLuint src, int w, int h, int vertical, float
 int gfx_mid_switches(void) { int n = midSwitch; midSwitch = 0; return n; }
 void gfx_target_begin(GfxTarget *t, uint32_t c) {
   gfx_flush();
-  if (scrDirty) { midSwitch++; if (getenv("SB_MIDLOG")) fprintf(stderr, "[mid] %ux%u at frame %u\n", t->w, t->h, frameCounter); }
-  tgtOn = 1; saved.on = 1; saved.surfW = surfW; saved.surfH = surfH; saved.scl = scl; saved.nclip = nclip; saved.nopac = nopac; saved.noff = noff; saved.nsc = nsc;
+  if (scrDirty && !sd) { midSwitch++; if (getenv("SB_MIDLOG")) fprintf(stderr, "[mid] %ux%u at frame %u\n", t->w, t->h, frameCounter); }
+  if (sd >= 4) { fprintf(stderr, "[gfx] targets nested too deep\n"); sd = 3; }
+  #define saved savedS[sd]
+  tgtOn = 1; saved.on = 1; saved.fbo = curFbo; saved.surfW = surfW; saved.surfH = surfH; saved.scl = scl; saved.nclip = nclip; saved.nopac = nopac; saved.noff = noff; saved.nsc = nsc;
   saved.curOpac = curOpac; saved.curOx = curOx; saved.curOy = curOy; saved.curSx = curSx; saved.curSy = curSy; saved.curSox = curSox; saved.curSoy = curSoy; saved.curClip = curClip;
   memcpy(saved.clips, clips, sizeof clips); memcpy(saved.opac, opac, sizeof opac); memcpy(saved.offx, offx, sizeof offx); memcpy(saved.offy, offy, sizeof offy); memcpy(saved.scx, scx, sizeof scx); memcpy(saved.scy, scy, sizeof scy); memcpy(saved.sox, sox, sizeof sox); memcpy(saved.soy, soy, sizeof soy); memcpy(saved.scOx, scOx, sizeof scOx); memcpy(saved.scOy, scOy, sizeof scOy);
+  #undef saved
+  sd++;
   nclip = 0; nopac = 0; noff = 0; nsc = 0; curOpac = 1; curOx = curOy = 0; curSx = curSy = 1; curSox = curSoy = 0;
   fadeOff = 1;
-  glBindFramebuffer(GL_FRAMEBUFFER, t->fbo); surfW = t->w; surfH = t->h; scl = (float)t->w / SB_W; glViewport(0, 0, t->w, t->h);
+  glBindFramebuffer(GL_FRAMEBUFFER, t->fbo); curFbo = t->fbo; surfW = t->w; surfH = t->h; scl = (float)t->w / SB_W; glViewport(0, 0, t->w, t->h);
   glDisable(GL_SCISSOR_TEST);
   glClearColor(((c >> 16) & 255) / 255.0f, ((c >> 8) & 255) / 255.0f, (c & 255) / 255.0f, ((c >> 24) & 255) / 255.0f); glClear(GL_COLOR_BUFFER_BIT);
 }
-int gfx_in_target(void) { return saved.on; }
+int gfx_in_target(void) { return sd > 0; }
 void gfx_target_end(void) {
-  if (!saved.on) return;
-  gfx_flush(); saved.on = 0; tgtOn = 0; fadeOff = 0;
-  glBindFramebuffer(GL_FRAMEBUFFER, screenFbo); surfW = saved.surfW; surfH = saved.surfH; scl = saved.scl; glViewport(0, 0, surfW, surfH);
+  if (!sd) return;
+  gfx_flush(); sd--;
+  #define saved savedS[sd]
+  saved.on = 0; tgtOn = sd > 0; fadeOff = sd > 0;
+  glBindFramebuffer(GL_FRAMEBUFFER, saved.fbo); curFbo = saved.fbo; surfW = saved.surfW; surfH = saved.surfH; scl = saved.scl; glViewport(0, 0, surfW, surfH);
   nclip = saved.nclip; nopac = saved.nopac; noff = saved.noff; nsc = saved.nsc; curOpac = saved.curOpac; curOx = saved.curOx; curOy = saved.curOy;
   curSx = saved.curSx; curSy = saved.curSy; curSox = saved.curSox; curSoy = saved.curSoy; curClip = saved.curClip;
   memcpy(clips, saved.clips, sizeof clips); memcpy(opac, saved.opac, sizeof opac); memcpy(offx, saved.offx, sizeof offx); memcpy(offy, saved.offy, sizeof offy); memcpy(scx, saved.scx, sizeof scx); memcpy(scy, saved.scy, sizeof scy); memcpy(sox, saved.sox, sizeof sox); memcpy(soy, saved.soy, sizeof soy); memcpy(scOx, saved.scOx, sizeof scOx); memcpy(scOy, saved.scOy, sizeof scOy);
+  #undef saved
   apply_clip();
 }
 

@@ -103,6 +103,7 @@ static int notes_from(const char *md, char out[5][256]) {
 static void pill_show(void);
 static double nextAt; static int forceCheck, pillPend; /* the next check while the app stays open; a check that skips the 6-hour rest; a notice that waits for the film to end */
 static int reached; /* the release list or the listing answered: finding nothing for this package then means nothing newer */
+static int lastSt; /* the list's HTTP answer (0: none), for the log when it could not be read */
 static void done(const Rel *best, int manual) {
   char at[32]; snprintf(at, sizeof at, "%.0f", now_ms()); store_set("updAt", at);
   if (best && U.cur[0] && ver_cmp(best->ver, U.cur) > 0) {
@@ -112,14 +113,14 @@ static void done(const Rel *best, int manual) {
   } else {
     int none = best || reached;
     U.has = 0; U.state = none ? UPD_NONE : UPD_ERROR; store_remove("updVer");
-    fprintf(stderr, "[update] %s\n", none ? "up to date" : "could not check");
+    if (none) fprintf(stderr, "[update] up to date\n"); else if (lastSt > 0) fprintf(stderr, "[update] could not check (HTTP %d%s)\n", lastSt, lastSt == 200 ? ", not a release list" : ""); else fprintf(stderr, "[update] could not check (no answer: offline, no name lookup or too slow)\n");
     if (manual) toast(T(none ? "You have the latest version" : "Could not check for updates"), 2000, NULL);
     if (!none && U.started) nextAt = app_now() + 600; /* no answer (the network not up yet, the site away): again in 10 minutes */
   }
   changed();
 }
 static void on_manifest(int st, const unsigned char *body, size_t len, void *ud) {
-  (void)len; int manual = (int)(size_t)ud; Rel r; memset(&r, 0, sizeof r); int ok = 0;
+  (void)len; int manual = (int)(size_t)ud; Rel r; memset(&r, 0, sizeof r); int ok = 0; lastSt = st;
   cJSON *m = st == 200 ? cJSON_Parse((const char *)body) : NULL; if (cJSON_IsObject(m)) reached = 1;
   cJSON *v = cJSON_GetObjectItemCaseSensitive(m, "version"), *u = cJSON_GetObjectItemCaseSensitive(m, "ipkUrl"), *h = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(m, "ipkHash"), "sha256");
   if (cJSON_IsString(v) && cJSON_IsString(u) && cJSON_IsString(h) && *v->valuestring && *u->valuestring && *h->valuestring) {
@@ -135,7 +136,7 @@ static void on_manifest(int st, const unsigned char *body, size_t len, void *ud)
 }
 static int is_hex64(const char *s) { for (int i = 0; i < 64; i++) if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f'))) return 0; return !s[64]; }
 static void on_releases(int st, const unsigned char *body, size_t len, void *ud) {
-  (void)len; int manual = (int)(size_t)ud; Rel best; int has = 0; memset(&best, 0, sizeof best);
+  (void)len; int manual = (int)(size_t)ud; Rel best; int has = 0; memset(&best, 0, sizeof best); lastSt = st;
   cJSON *list = st == 200 ? cJSON_Parse((const char *)body) : NULL, *r, *a;
   const char *pre = SB_APP_ID "_"; size_t pl = strlen(pre);
   cJSON *arr = cJSON_IsArray(list) ? list : NULL; reached = arr != NULL;
@@ -171,6 +172,9 @@ static char waitPath[1200], shPath[1200];
 static void relaunch_cancel(void) { if (waitPath[0]) unlink(waitPath); if (shPath[0]) unlink(shPath); }
 /* the Channel runs this as root, apart from the app: once appinfo.json shows the new version (at most 5 min), the app opens again */
 static void relaunch_arm(void) {
+#ifdef SB_ANDROIDTV
+  return; /* (Android TV: its installer opens the app again; no Channel, no script) */
+#endif
   if (!U.appinfo[0]) return;
   char *sh = shPath; snprintf(sh, sizeof shPath, "%s/relaunch.sh", plat_data_dir()); snprintf(waitPath, sizeof waitPath, "%s/relaunch.wait", plat_data_dir());
   FILE *w = fopen(waitPath, "w"); if (w) fclose(w);
@@ -193,12 +197,14 @@ static void on_install(const char *payload, void *ud) {
     /* no Channel on this TV, or the app may not call it (an app installed in developer mode without the
        Channel): the hub answers at once, and the way that is left is the Channel's own install */
     int noChannel = strstr(e, "does not exist") || strstr(e, "Unknown service") || strstr(e, "Denied") || strstr(e, "not allowed") || strstr(e, "Not permitted");
-    U.state = UPD_AVAIL; snprintf(U.msg, sizeof U.msg, "%s", noChannel ? T("Install it from the Homebrew Channel") : T1("The update failed: {e}", "e", e));
+    int ask = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "permission")); /* (Android TV: the system's leave to install is still to be given; its page is open: not a failure) */
+    U.state = UPD_AVAIL; snprintf(U.msg, sizeof U.msg, "%s", ask ? e : noChannel ? T("Install it from the Homebrew Channel") : T1("The update failed: {e}", "e", e));
+    if (ask) { fprintf(stderr, "[update] waiting for the leave to install apps (the request stays: given, the download starts by itself)\n"); changed(); cJSON_Delete(j); return; }
     if (U.job) { plat_luna_cancel(U.job); U.job = 0; } relaunch_cancel();
     fprintf(stderr, "[update] install failed: %s\n", e); toast(noChannel ? T("Install it from the Homebrew Channel") : T("The update failed"), 2500, NULL);
     changed(); cJSON_Delete(j); return;
   }
-  if (cJSON_IsString(st) && st->valuestring) { char pc[16] = ""; if (cJSON_IsNumber(pg)) snprintf(pc, sizeof pc, " %d%%", (int)(pg->valuedouble + 0.5)); snprintf(U.msg, sizeof U.msg, "%s%s", T(st->valuestring), pc); }
+  if (cJSON_IsString(st) && st->valuestring) { char pc[16] = ""; if (U.state != UPD_INSTALLING) { U.state = UPD_INSTALLING; fprintf(stderr, "[update] installing %s (the leave given)\n", U.avail.ver); } /* (the download that waited for the leave to install) */ if (cJSON_IsNumber(pg)) snprintf(pc, sizeof pc, " %d%%", (int)(pg->valuedouble + 0.5)); snprintf(U.msg, sizeof U.msg, "%s%s", T(st->valuestring), pc); }
   if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "finished"))) { snprintf(U.msg, sizeof U.msg, "%s", T("Installed: the app opens again in a moment")); fprintf(stderr, "[update] installed %s\n", U.avail.ver); }
   changed(); cJSON_Delete(j);
 }
@@ -270,20 +276,20 @@ void update_pill_draw(float setX) {
   float a = U.pa.v; if (a <= 0.001f || (U.kind == 0 && !U.has)) return;
   const char *lb = pill_lb(), *ver = pill_badge(); int rtl = app_rtl(), f = U.pf;
   float tw = text_width(lb, 23, 600, 0.1f), vw = ver_w();
-  float W = pill_w(), h = 76, y = 12, dx = -36 * (1 - ease_apply(EASE_ROW, U.slide.v)) * (rtl ? -1 : 1);
+  float W = pill_w(), h = 68, y = 16, /* (the bar's pills' height) */ dx = -36 * (1 - ease_apply(EASE_ROW, U.slide.v)) * (rtl ? -1 : 1);
   float x0 = (rtl ? setX + 76 - W : setX) + dx;
   if (U.pill && a > 0.5f) hit_act(rtl ? x0 : setX + 76, y, W - 76, h, pill_click, 0, 0); /* beside the icon: the icon keeps its own clicks */
   /* frosted glass, like the sheets: the page behind baked once where the capsule settles, then a light tint over it */
   if (U.glassFor != U.shown) { U.glassFor = U.shown; float xf = rtl ? setX + 76 - W : setX; sglass_bake(&U.glass, xf, y, W, h); }
   gfx_opacity_push(a);
-  gfx_shadow(x0, y + 14, W, h, 38, 34, BLACK_A(87));
-  gfx_opacity_push(0.78f); sglass_draw(&U.glass, x0, y, W, h, 38); gfx_opacity_pop(); /* glass, the page a little seen through it */
+  gfx_shadow(x0, y + 14, W, h, 34, 34, BLACK_A(87));
+  gfx_opacity_push(0.78f); sglass_draw(&U.glass, x0, y, W, h, 34); gfx_opacity_pop(); /* glass, the page a little seen through it */
   double now = app_now(); float go = U.goAt > 0 && now - U.goAt < 0.5 ? 1 - (float)((now - U.goAt) / 0.5) : 0; /* OK: it lights up as it takes you there */
-  if (f) { gfx_rrect(x0, y, W, h, 38, acc_a(0.5f)); gfx_rrect_v(x0, y, W, h, 38, WHITE_A(51), WHITE_A(15)); }
-  else gfx_rrect_v(x0, y, W, h, 38, WHITE_A(34), WHITE_A(6)); /* a sheen from above */
-  if (go > 0) gfx_rrect(x0, y, W, h, 38, acc_a(0.75f * go));
-  { float ph = (float)fmod(now - U.shownAt, 3.2) / 1.1f; if (ph < 1) gfx_glare(x0, y, W, h, 38, -0.2f + 1.4f * ph * ph * (3 - 2 * ph), WHITE_A(46)); } /* every few seconds a soft light crosses it: there is something to open */
-  gfx_ring(x0, y, W, h, 38, 1.5f, go > 0 ? col_alpha(ACC2, 0.4f + 0.6f * go) : WHITE_A(44));
+  if (f) { gfx_rrect(x0, y, W, h, 34, acc_a(0.5f)); gfx_rrect_v(x0, y, W, h, 34, WHITE_A(51), WHITE_A(15)); }
+  else gfx_rrect_v(x0, y, W, h, 34, WHITE_A(34), WHITE_A(6)); /* a sheen from above */
+  if (go > 0) gfx_rrect(x0, y, W, h, 34, acc_a(0.75f * go));
+  { float ph = (float)fmod(now - U.shownAt, 3.2) / 1.1f; if (ph < 1) gfx_glare(x0, y, W, h, 34, -0.2f + 1.4f * ph * ph * (3 - 2 * ph), WHITE_A(46)); } /* every few seconds a soft light crosses it: there is something to open */
+  gfx_ring(x0, y, W, h, 34, 1.5f, go > 0 ? col_alpha(ACC2, 0.4f + 0.6f * go) : WHITE_A(44));
   float tx = rtl ? x0 + W - 92 : x0 + 92, kx = rtl ? x0 + 26 : x0 + W - 26 - KEY_W, ky = 50 - KEY_H / 2;
   text_draw(lb, tx, 50 - text_line_height(23) / 2.0f, 23, 600, f ? WHITE_A(255) : WHITE_A(230), 0.1f, 0, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
   if (vw > 0) text_draw(ver, rtl ? tx - tw - 12 : tx + tw + 12, 50 - text_line_height(21) / 2.0f, 21, 600, f ? WHITE_A(220) : WHITE_A(170), 0.2f, 0, rtl ? ALIGN_RIGHT : ALIGN_LEFT);

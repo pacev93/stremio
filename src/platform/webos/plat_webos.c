@@ -16,7 +16,6 @@
 #include <dlfcn.h>
 
 static char assetDir[1024], dataDir[1024], devName[160];
-static SDL_Window *pointerWindow;
 /* the folder takes a new file (a mount can be read-only, a folder another user's) */
 static int writable_dir(const char *d) {
   char p[1100]; snprintf(p, sizeof p, "%s", d);
@@ -65,34 +64,14 @@ void plat_pre_init(const char *appId) {
   if (r) { r = strchr(r + 15, '"'); if (r) { r++; size_t k = 0; while (*r && *r != '"' && k + 1 < sizeof rel) rel[k++] = *r++; rel[k] = 0; } }
   snprintf(devName, sizeof devName, "LG webOS %s", rel);
 }
-void plat_post_window(SDL_Window *w) { pointerWindow = w; }
-void plat_pointer_image(int visible) {
-  static SDL_Cursor *(*get)(void), *(*def)(void);
-  static SDL_Cursor *(*create)(const Uint8 *, const Uint8 *, int, int, int, int);
-  static void (*set)(SDL_Cursor *);
-  static SDL_Cursor *blank, *shown; static int tried, createTried;
-  if (!tried) {
-    tried = 1;
-    *(void **)(&get) = dlsym(RTLD_DEFAULT, "SDL_GetCursor");
-    *(void **)(&def) = dlsym(RTLD_DEFAULT, "SDL_GetDefaultCursor");
-    *(void **)(&create) = dlsym(RTLD_DEFAULT, "SDL_CreateCursor");
-    *(void **)(&set) = dlsym(RTLD_DEFAULT, "SDL_SetCursor");
-  }
-  if (!get || !create || !set) return; /* leave the normal pointer intact */
-  if (visible) { if (shown) { set(shown); shown = NULL; } return; }
-  SDL_Cursor *current = get(); if (!current && def) current = def();
-  if (!current) return; /* need a real image to restore */
-  if (current == blank) { set(blank); return; } /* the compositor may have replaced the image without changing SDL's cursor */
-  if (!createTried) {
-    const Uint8 bits[8] = { 0 }; createTried = 1;
-    blank = create(bits, bits, 8, 8, 0, 0);
-    if (!blank) fprintf(stderr, "[pointer] transparent cursor unavailable; original pointer retained\n");
-  }
-  if (blank) { shown = current; set(blank); }
-}
+void plat_post_window(SDL_Window *w) { (void)w; }
 const char *plat_asset_dir(void) { return assetDir; }
 const char *plat_data_dir(void) { return dataDir; }
 void plat_window_size(int *w, int *h, Uint32 *flags) { *w = 1920; *h = 1080; *flags = SDL_WINDOW_OPENGL; /* measured on a 43LK5900 (webOS 4.4): with SDL_WINDOW_FULLSCREEN the compositor hands back a 1280x720 surface; without it, 1920x1080 */
+  /* webOS 3 (its SDL 2.0.2 / 2.0.4 and older compositor): a full-screen window, as apps known to start there ask for; a
+     plain one was answered with the launcher's white screen and nothing else. The drawing follows whatever surface
+     comes back (1280x720 included) */
+  { int major = 0; const char *v = strstr(devName, "webOS "); if (v) major = atoi(v + 6); if (major > 0 && major < 4) { *flags |= SDL_WINDOW_FULLSCREEN; fprintf(stderr, "[start] webOS %d: a full-screen window\n", major); } }
   const char *v = getenv("SB_WIN"); if (v) { int a, b, f; if (sscanf(v, "%dx%d:%d", &a, &b, &f) == 3) { *w = a; *h = b; *flags = SDL_WINDOW_OPENGL | (f & 1 ? SDL_WINDOW_FULLSCREEN : 0) | (f & 2 ? SDL_WINDOW_ALLOW_HIGHDPI : 0) | (f & 4 ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0); } } /* SB_WIN=3840x2160:2 to try other surface requests */ }
 int plat_map_key(const SDL_KeyboardEvent *e) {
   switch (e->keysym.scancode) {
@@ -102,15 +81,23 @@ int plat_map_key(const SDL_KeyboardEvent *e) {
     case SDL_WEBOS_SCANCODE_CH_UP: return K_CH_UP; case SDL_WEBOS_SCANCODE_CH_DOWN: return K_CH_DOWN;
     case SDL_WEBOS_SCANCODE_CURSOR_SHOW: return K_CURSOR_SHOW; case SDL_WEBOS_SCANCODE_CURSOR_HIDE: return K_CURSOR_HIDE;
     case SDL_WEBOS_SCANCODE_EXIT: return K_EXIT;
-    /* LG's native SDL extends its Linux table: KEY_PLAY -> 450 (often sym=0).
-       These are SDL scancodes, distinct from web-app keyCode values such as 415. */
-    case 450: return K_PLAY;
-    /* The combined Play/Pause button keeps SDL's normalised AUDIOPLAY mapping. */
+    case 483: case SDL_SCANCODE_MENU: return K_INFO; /* (LG's Info key: the code between Back and the pointer's; a key not known here is named in the log below) */
+    /* media keys come through SDL's Linux table: Play (web 415, KEY_PLAY) and the single play/pause key (10252,
+       KEY_PLAYPAUSE) both arrive as AUDIOPLAY and cannot be told apart, so it toggles (Play on a paused film plays,
+       as 415 does); Pause (19, KEY_PAUSE) is PAUSE */
     case SDL_SCANCODE_AUDIOPLAY: return K_PLAYPAUSE;
     case SDL_SCANCODE_PAUSE: return K_PAUSE;
     case SDL_SCANCODE_AUDIOSTOP: case SDL_SCANCODE_STOP: return K_STOP;
     case SDL_SCANCODE_AUDIOREWIND: return K_REW;
     case SDL_SCANCODE_AUDIOFASTFORWARD: return K_FF;
+    /* LG's own SDL gives some remote buttons scancodes of its own, past SDL's range, with no keycode (sym 0), so they
+       arrived here unknown and did nothing. Measured on a webOS 4.5 set's libSDL2 (PlexNative's key table): the
+       separate Play button 450 (evdev KEY_PLAY; Pause beside it is SDL's PAUSE above, which is why Pause worked and
+       Play did not on a webOS 6.5 Magic Remote, #29 / #75), fast-forward 451 and rewind 452, and the channel rocker
+       300 / 301 (evdev KEY_CHANNELUP / DOWN; the header's 480 / 481 kept for the sets that send those) */
+    case 450: return K_PLAY;
+    case 451: return K_FF; case 452: return K_REW;
+    case 300: return K_CH_UP; case 301: return K_CH_DOWN;
     default: break;
   }
   switch (e->keysym.sym) {
@@ -122,6 +109,7 @@ int plat_map_key(const SDL_KeyboardEvent *e) {
     case SDLK_PAUSE: return K_PAUSE;
     default: break;
   }
+  if (e->type == SDL_KEYDOWN) fprintf(stderr, "[key] a key not known here: scancode %d, sym %d\n", (int)e->keysym.scancode, (int)e->keysym.sym); /* (a remote's new key named, to be mapped) */
   return K_NONE;
 }
 const char *plat_device_name(void) { return devName; }
@@ -137,89 +125,21 @@ int plat_mem_total_mb(void) {
   char line[128]; long kb = 0; while (fgets(line, sizeof line, f)) if (sscanf(line, "MemTotal: %ld kB", &kb) == 1) break;
   fclose(f); return (int)(kb / 1024);
 }
-/* ---- foreground state: recover missing returns from input routed to our SDL window ---- */
-static struct { int away, background; } pointerFocus;
-/* Native activation is separate from the app's pointer lock. Never arm it on cursor leave/show.
-   A raise may itself produce focus loss/gain: suppress retries until pointer input works again. */
-static struct { int pending, raised, redraw; } pointerNative;
-static void pointer_activate(void) {
-  if (!pointerNative.pending || pointerNative.raised || !pointerWindow) return;
-  pointerNative.pending = 0; pointerNative.raised = 1; pointerNative.redraw = 1;
-  SDL_RaiseWindow(pointerWindow);
-  fprintf(stderr, "[life] native window reactivation requested\n");
-}
+/* the TV sends the app to the back for another app, the home launcher or the screen saver, and a relaunch
+   (its icon picked while it runs) brings the same process back: the window loses and regains its focus,
+   with the app-level events where SDL gives them. Only a return after a leave counts, so the first focus at
+   start is not a resume */
 int plat_lifecycle(const SDL_Event *e) {
-  int visible = pointerWindow && !(SDL_GetWindowFlags(pointerWindow) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED));
-  if (!e) {
-    /* main has already restored the intended cursor image. NULL forces the backend redraw;
-       re-setting the same cursor object can be a no-op. Without mouse focus it selects the
-       default cursor, so wait until our own window actually has pointer focus. */
-    if (pointerNative.redraw && pointerWindow && SDL_GetMouseFocus() == pointerWindow && visible && !pointerFocus.away) {
-      pointerNative.redraw = 0; SDL_SetCursor(NULL);
-    }
-    /* A window-only loss may omit its matching gain. An explicit app background still needs a return/input. */
-    if (pointerFocus.away && !pointerFocus.background && visible && SDL_GetKeyboardFocus() == pointerWindow) {
-      pointerFocus.away = 0; fprintf(stderr, "[life] keyboard focus restored without a window notification\n"); return 1;
-    }
-    return 0;
-  }
-  Uint32 window = pointerWindow ? SDL_GetWindowID(pointerWindow) : 0;
-  int physical = (e->type == SDL_MOUSEMOTION && (!e->motion.windowID || e->motion.windowID == window)) ||
-    (e->type == SDL_MOUSEWHEEL && (!e->wheel.windowID || e->wheel.windowID == window) && (e->wheel.x || e->wheel.y)) ||
-    (e->type == SDL_MOUSEBUTTONDOWN && (!e->button.windowID || e->button.windowID == window) && e->button.button == SDL_BUTTON_LEFT);
-  if (physical) {
-    pointerNative.pending = 0;
-    /* Enter can synthesize motion; a wheel/button confirms an actual new interaction. */
-    if (e->type != SDL_MOUSEMOTION) pointerNative.raised = 0;
-  }
-  int navigation = 0;
-  if (e->type == SDL_KEYDOWN && !e->key.repeat && (!e->key.windowID || e->key.windowID == window)) {
-    int k = plat_map_key(&e->key); navigation = (k >= K_LEFT && k <= K_DOWN) || k == K_OK;
-  }
-  int foreground = e->type == SDL_APP_DIDENTERFOREGROUND ||
-    (e->type == SDL_WINDOWEVENT && (!e->window.windowID || e->window.windowID == window) && e->window.event == SDL_WINDOWEVENT_FOCUS_GAINED);
-  /* A cached keyboard focus, SHOWN, or WILLENTERFOREGROUND alone is not permission to raise. */
-  if (visible && foreground && pointerNative.raised) pointerNative.redraw = 1;
-  if (visible && (foreground || navigation)) pointer_activate();
-  if (pointerFocus.away && pointerWindow) {
-    /* SDL already delivered these physical pointer events to this process. webOS can omit
-       their window ID and leave its focus/visibility cache stale after a system panel.
-       Do not require that cache to permit real input; an explicitly different window is excluded. */
-    int input = 0;
-    if (e->type == SDL_MOUSEWHEEL && (!e->wheel.windowID || e->wheel.windowID == window) && (e->wheel.x || e->wheel.y)) input = 1;
-    else if (e->type == SDL_MOUSEBUTTONDOWN && (!e->button.windowID || e->button.windowID == window) && e->button.button == SDL_BUTTON_LEFT) input = 1;
-    else if (e->type == SDL_MOUSEMOTION && (!e->motion.windowID || e->motion.windowID == window)) input = 1;
-    else if (visible && e->type == SDL_KEYDOWN && !e->key.repeat && (!e->key.windowID || e->key.windowID == window)) {
-      int k = plat_map_key(&e->key); input = (k >= K_LEFT && k <= K_DOWN) || k == K_OK;
-    } else if (visible && e->type == SDL_WINDOWEVENT && e->window.windowID == window &&
-               e->window.event == SDL_WINDOWEVENT_ENTER) input = 1;
-    if (input) {
-      pointerFocus.away = pointerFocus.background = 0;
-      fprintf(stderr, "[life] pointer resumed by delivered app input (%u)\n", (unsigned)e->type); return 1;
-    }
-  }
+  static int away;
   int in = 0, out = 0;
-  if (e->type == SDL_APP_WILLENTERBACKGROUND || e->type == SDL_APP_DIDENTERBACKGROUND) { pointerFocus.background = 1; out = 1; }
-  else if (e->type == SDL_APP_WILLENTERFOREGROUND || e->type == SDL_APP_DIDENTERFOREGROUND) { pointerFocus.background = 0; in = 1; }
-  else if (e->type == SDL_WINDOWEVENT) {
-    if (e->window.windowID && e->window.windowID != window) return 0;
-    switch (e->window.event) {
-      case SDL_WINDOWEVENT_FOCUS_LOST: case SDL_WINDOWEVENT_HIDDEN: case SDL_WINDOWEVENT_MINIMIZED: out = 1; break;
-      case SDL_WINDOWEVENT_FOCUS_GAINED: pointerFocus.background = 0; in = 1; break;
-      case SDL_WINDOWEVENT_SHOWN: case SDL_WINDOWEVENT_RESTORED: if (!pointerFocus.background) in = 1; break;
-      default: break;
-    }
-  }
-  if (out) {
-    pointerNative.redraw = 0;
-    if (!pointerNative.raised) pointerNative.pending = 1;
-    if (!pointerFocus.away) fprintf(stderr, "[life] to the back (%d/%d)\n", e->type, e->type == SDL_WINDOWEVENT ? e->window.event : 0);
-    pointerFocus.away = 1; return -1;
-  }
-  if (in && pointerFocus.away && visible) {
-    pointerFocus.away = 0;
-    fprintf(stderr, "[life] back in front (%d/%d)\n", e->type, e->type == SDL_WINDOWEVENT ? e->window.event : 0); return 1;
-  }
+  if (e->type == SDL_APP_WILLENTERBACKGROUND || e->type == SDL_APP_DIDENTERBACKGROUND) out = 1;
+  else if (e->type == SDL_APP_WILLENTERFOREGROUND || e->type == SDL_APP_DIDENTERFOREGROUND) in = 1;
+  else if (e->type == SDL_WINDOWEVENT) switch (e->window.event) {
+    case SDL_WINDOWEVENT_FOCUS_LOST: case SDL_WINDOWEVENT_HIDDEN: case SDL_WINDOWEVENT_MINIMIZED: out = 1; break;
+    case SDL_WINDOWEVENT_FOCUS_GAINED: case SDL_WINDOWEVENT_SHOWN: case SDL_WINDOWEVENT_RESTORED: in = 1; break;
+    default: break; }
+  if (out) { if (!away) fprintf(stderr, "[life] to the back (%d/%d)\n", e->type, e->type == SDL_WINDOWEVENT ? e->window.event : 0); away = 1; return -1; }
+  if (in && away) { away = 0; fprintf(stderr, "[life] back in front (%d/%d)\n", e->type, e->type == SDL_WINDOWEVENT ? e->window.event : 0); return 1; }
   return 0;
 }
 /* Settings > Language "Auto": the TV's UI language, from its settings service, as the system apps read it */
@@ -240,9 +160,47 @@ const char *plat_ui_locale(void) {
   fprintf(stderr, "[i18n] TV language: %s\n", loc[0] ? loc : "(no answer)");
   return loc[0] ? loc : NULL;
 }
+/* the TV's own pointer, shown or hidden with the TV's SDL call for it (SDL_webOSCursorVisibility), looked up as the
+   app runs: a TV without it keeps its pointer to itself (it sleeps on its own, its 485 notice puts the app's away).
+   Never SDL_ShowCursor(SDL_DISABLE): on webOS 4.5 (SDL 2.0.4, 2.0.5) the hidden pointer sent no movement, the only
+   thing that showed it again (#89) */
+static SDL_bool (*cursorVis)(SDL_bool); static int cursorLooked;
+int plat_pointer_can_hide(void) {
+  if (!cursorLooked) { cursorLooked = 1; void *me = dlopen(NULL, RTLD_NOW); if (me) *(void **)(&cursorVis) = dlsym(me, "SDL_webOSCursorVisibility");
+    fprintf(stderr, "[ptr] the TV's pointer call: %s\n", cursorVis ? "there" : "not on this TV (the TV's pointer sleeps on its own)"); }
+  return cursorVis != NULL; }
+void plat_pointer_visible(int on) { static int last = -1;
+  if (!plat_pointer_can_hide()) return; cursorVis(on ? SDL_TRUE : SDL_FALSE);
+  if (on != last) { last = on; fprintf(stderr, "[ptr] %s\n", on ? "shown" : "hidden"); } } /* (logged on a change: a hand moving during a film asks it again every second) */
 /* the TV's SDL knows the panel without a system service (a refused systemproperty call leaves 4K sets at 1080p) */
 int plat_panel_lines(void) {
   SDL_bool (*res)(int *, int *) = NULL; *(void **)(&res) = dlsym(RTLD_DEFAULT, "SDL_webOSGetPanelResolution");
   int w = 0, h = 0; if (!res || !res(&w, &h)) return 0;
   return h;
 }
+
+/* the TV's family for the loading lines (core/waitlines): OLED when its model code starts with it, QNED or NanoCell
+   (NANO) when the code holds them, else "" (the plain LG lines; no guessing). Asked once, in the background (a system
+   call can take seconds): "" until it answers. */
+#include <pthread.h>
+#include <ctype.h>
+static char wbrand[16]; static volatile int wbrandDone;
+/* the model's year from LG's codes (0 when not sure): OLED65C5.. (the digit after the series letters: 1-7 = 2021-27,
+   8 / 9 = 2018 / 19), and for the LED lines the letter LG gives each year (UA / QNED..A / NANO..A 2025, UT / ..T 2024,
+   UR / ..R 2023, UQ / ..Q 2022, UP / ..P 2021) */
+static volatile int wyear;
+static int letter_year(char c) { return c == 'A' ? 2025 : c == 'T' ? 2024 : c == 'R' ? 2023 : c == 'Q' ? 2022 : c == 'P' ? 2021 : 0; }
+static int model_year(const char *m) {
+  if (!strncmp(m, "OLED", 4)) { const char *p = m + 4; while (isdigit((unsigned char)*p)) p++; int nl = 0; while (isalpha((unsigned char)*p) && nl < 3) { p++; nl++; }
+    if (!nl || !isdigit((unsigned char)*p)) return 0; int d = *p - '0'; return d >= 1 && d <= 7 ? 2020 + d : d == 8 ? 2018 : d == 9 ? 2019 : 0; }
+  const char *q = strstr(m, "QNED"); if (!q) q = strstr(m, "NANO");
+  if (q) { q += 4; if (isdigit((unsigned char)q[0]) && isdigit((unsigned char)q[1])) return letter_year(q[2]); return 0; }
+  const char *p = m; while (isdigit((unsigned char)*p)) p++; if (p > m && p[0] == 'U') return letter_year(p[1]);
+  return 0; }
+static void *wbrand_ask(void *a) { (void)a;
+  char *r = plat_luna_call("luna://com.webos.service.tv.systemproperty/getSystemInfo", "{\"keys\":[\"modelName\"]}", 4000); char model[64] = "";
+  const char *m = r ? strstr(r, "\"modelName\"") : NULL; if (m && (m = strchr(m + 11, ':')) && (m = strchr(m, '"'))) { m++; size_t k = 0; while (*m && *m != '"' && k + 1 < sizeof model) model[k++] = (char)toupper((unsigned char)*m++); model[k] = 0; }
+  const char *b = !strncmp(model, "OLED", 4) ? "OLED" : strstr(model, "QNED") ? "QNED" : strstr(model, "NANO") ? "NanoCell" : "";
+  snprintf(wbrand, sizeof wbrand, "%s", b); wyear = model_year(model); fprintf(stderr, "[brand] model \"%s\": %s%s\n", model, *b ? b : "the plain LG lines", wyear ? "" : ", its year unknown"); if (wyear) fprintf(stderr, "[brand] a %d set\n", wyear); free(r); wbrandDone = 1; return NULL; }
+const char *plat_wait_brand(void) { static int asked; if (!asked) { asked = 1; pthread_t t; if (!pthread_create(&t, NULL, wbrand_ask, NULL)) pthread_detach(t); } return wbrandDone ? wbrand : ""; }
+int plat_tv_year(void) { plat_wait_brand(); return wbrandDone ? wyear : 0; } /* (#43: asked with the brand, in the background; 0 until it answers) */

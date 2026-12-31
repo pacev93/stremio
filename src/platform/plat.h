@@ -8,8 +8,6 @@
 void plat_pre_init(const char *appId);
 /* after the window exists */
 void plat_post_window(SDL_Window *w);
-/* Swap only this window's pointer image; never disable pointer input or TV-wide visibility. */
-void plat_pointer_image(int visible);
 /* where the bundled assets are (fonts, i18n) and where to keep data (settings, caches) */
 const char *plat_asset_dir(void);
 const char *plat_data_dir(void);
@@ -21,12 +19,12 @@ int plat_map_key(const SDL_KeyboardEvent *e);
 int plat_text_input(void);
 /* the device's name for logs ("LG webOS 4.4.2 OLED55C9") */
 const char *plat_device_name(void);
+const char *plat_log_header(void);   /* a line for shared logs about this device (no names): "" where there is nothing (core/applog.c has the default) */
 /* the device's RAM in MB (0 when unknown): picks the picture budget and the drawing size */
 int plat_mem_total_mb(void);
 void plat_thread_background(int nice);  /* the calling thread yields to the drawing thread (and threads it starts inherit it) */
 /* an SDL event as the app's life sees it: 1 = back in front (a relaunch, a return from another app),
-   -1 = sent to the back, 0 = neither. webOS also accepts NULL to reconcile lost SDL window-focus notifications.
-   Input addressed to the app window can recover a missing return event, without a system-service query. */
+   -1 = sent to the back, 0 = neither */
 int plat_lifecycle(const SDL_Event *e);
 /* the TV's own UI language ("fr-FR"), asked once; NULL when the platform does not say */
 const char *plat_ui_locale(void);
@@ -38,10 +36,22 @@ char *plat_luna_call(const char *uri, const char *payload, int timeoutMs);
    (always 0 off webOS) */
 typedef void (*PlatLunaCb)(const char *payload, void *ud);
 unsigned long plat_luna_subscribe(const char *uri, const char *payload, PlatLunaCb cb, void *ud);
+/* the same for the TV's screen-saver request, and the answer to it: on a handle of the app's own name used for
+   nothing else (the helper library never passes those requests on); where that name is refused, as above */
+unsigned long plat_luna_subscribe_app(const char *uri, const char *payload, PlatLunaCb cb, void *ud);
+int plat_luna_send_app(const char *uri, const char *payload);
 void plat_luna_cancel(unsigned long handle);
 void plat_luna_pump(void);
 /* a call whose answer nobody waits for (a refusal is logged); 0 when it could not be sent (always 0 off webOS) */
 int plat_luna_send(const char *uri, const char *payload);
+/* shows or hides the TV's own pointer (the Magic Remote's): the app puts it away as the TV's own apps do (an arrow
+   key, the controls fading over a film); it comes back by itself when the remote moves. Nothing off webOS */
+void plat_pointer_visible(int on);
+/* the TV's pointer can be hidden by the app (its SDL has the call): else the app's own pointer does not go away
+   after a while by itself, only with the TV's (its 485 notice), so a still pointer never stays on screen pointing at nothing */
+int plat_pointer_can_hide(void);
+/* the remote has the red and green keys (the top bar marks them); 1 unless a platform knows otherwise */
+int plat_has_color_keys(void);
 /* the panel's lines (2160 on a 4K TV) from the platform itself, without a system service; 0 when unknown */
 int plat_panel_lines(void);
 #endif

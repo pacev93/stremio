@@ -81,20 +81,38 @@ static unsigned char *rasterise(Shape *sh, float vb, int px) {
 /* an outlined icon (stroke-width in the SVG, round caps and joins): coverage from the distance to the path,
    one sample per pixel with a one-pixel soft edge */
 static unsigned char *rasterise_stroke(Shape *sh, float vb, int px, float sw) {
-  unsigned char *out = malloc((size_t)px * px); float k = px / vb, hw = sw * k / 2;
-  for (int y = 0; y < px; y++) for (int x = 0; x < px; x++) {
-    float X = x + .5f, Y = y + .5f, best = 1e9f;
-    for (int pi = 0; pi < sh->n; pi++) { Poly *p = &sh->polys[pi];
-      for (int i = 0; i + 1 < p->n; i++) { float ax = p->p[i].x * k, ay = p->p[i].y * k, bx = p->p[i + 1].x * k, by = p->p[i + 1].y * k;
-        float dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, t = l2 > 0 ? ((X - ax) * dx + (Y - ay) * dy) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
-        float ex = ax + dx * t - X, ey = ay + dy * t - Y, d2 = ex * ex + ey * ey; if (d2 < best) best = d2; } }
-    float c = hw - sqrtf(best) + .5f; out[y * px + x] = (unsigned char)(c <= 0 ? 0 : c >= 1 ? 255 : c * 255 + .5f); }
+  unsigned char *out = calloc((size_t)px * px, 1);
+  float k = px / vb, hw = sw * k / 2, edge = hw + .5f;
+  for (int pi = 0; pi < sh->n; pi++) {
+    Poly *p = &sh->polys[pi];
+    for (int i = 0; i + 1 < p->n; i++) {
+      float ax = p->p[i].x * k, ay = p->p[i].y * k;
+      float bx = p->p[i + 1].x * k, by = p->p[i + 1].y * k;
+      float dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+      int x0 = (int)fmaxf(0, floorf(fminf(ax, bx) - edge));
+      int y0 = (int)fmaxf(0, floorf(fminf(ay, by) - edge));
+      int x1 = (int)fminf(px, ceilf(fmaxf(ax, bx) + edge));
+      int y1 = (int)fminf(px, ceilf(fmaxf(ay, by) + edge));
+      /* only pixels within the segment's stroke can be covered: the coverage falls with the distance, so the highest one
+         kept is the nearest segment's, as before (the same pixels, checked over every icon; Home's first frame on LG 721 to
+         48 ms, from Fares-98's #111) */
+      for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
+        float X = x + .5f, Y = y + .5f;
+        float t = l2 > 0 ? ((X - ax) * dx + (Y - ay) * dy) / l2 : 0;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        float ex = ax + dx * t - X, ey = ay + dy * t - Y;
+        float c = hw - sqrtf(ex * ex + ey * ey) + .5f;
+        unsigned char coverage = (unsigned char)(c <= 0 ? 0 : c >= 1 ? 255 : c * 255 + .5f);
+        if (coverage > out[y * px + x]) out[y * px + x] = coverage;
+      }
+    }
+  }
   return out;
 }
 
 /* ---- the icon set ---- */
 typedef struct { char name[32]; char *d; float vb, stroke; } IconDef;
-#define MAXDEFS 128
+#define MAXDEFS 256 /* (every assets/icons*.json together; one past it is logged, never dropped quietly) */
 static IconDef defs[MAXDEFS]; static int ndefs;
 int icon_exists(const char *name);
 typedef struct { int def, px, rot; AtlasSlot slot; GLuint own; unsigned use; } Cached; /* in the shared pages, or a texture of its own when they are full */
@@ -103,7 +121,8 @@ static void icon_load(const char *path) {
   FILE *f = fopen(path, "rb"); if (!f) return;
   fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET); char *t = malloc(n + 1); size_t g = fread(t, 1, n, f); t[g] = 0; fclose(f);
   cJSON *j = cJSON_Parse(t); free(t); if (!j) { fprintf(stderr, "[icon] bad %s\n", path); return; }
-  cJSON *e; cJSON_ArrayForEach(e, j) { if (!cJSON_IsString(e) || ndefs >= MAXDEFS || icon_exists(e->string)) continue;
+  cJSON *e; cJSON_ArrayForEach(e, j) { if (!cJSON_IsString(e) || icon_exists(e->string)) continue;
+    if (ndefs >= MAXDEFS) { fprintf(stderr, "[icon] too many icons: %s from %s left out\n", e->string, path); continue; }
     const char *svg = e->valuestring; const char *d = strstr(svg, " d=\""); if (!d) continue; d += 4; const char *end = strchr(d, '"'); if (!end) continue;
     IconDef *ic = &defs[ndefs++]; snprintf(ic->name, sizeof ic->name, "%s", e->string); ic->d = strndup(d, end - d); ic->vb = 24;
     const char *vbp = strstr(svg, "viewBox=\""); if (vbp) { float a, b, c, dd; if (sscanf(vbp + 9, "%f %f %f %f", &a, &b, &c, &dd) == 4) ic->vb = c; }
@@ -155,6 +174,7 @@ void icon_draw_rot(const char *name, float x, float y, float size, uint32_t colo
     if (n && bd * 3 <= px) { c = n; c->use = ++useTick; atlas_touch(&c->slot); if (lastPx[def] != px) { lastPx[def] = px; lastMade[def] = fr; } } }
   if (!c) { c = icon_get(def, px, 0); lastMade[def] = fr; lastPx[def] = px; }
   float u0 = 0, v0 = 0, u1 = 1, v1 = 1; GLuint t = c->own; if (!t) { atlas_uv(&c->slot, &u0, &v0, &u1, &v1); t = atlas_tex(c->slot.page); }
+  if (gfx_mirrored() && (!strcmp(name, "ph_back") || !strcmp(name, "ph_chev"))) { float t2 = u0; u0 = u1; u1 = t2; } /* (a mirrored page: an arrow points the other way too) */
   float r = fmodf(deg, 360); if (fabsf(r) < 0.01f) gfx_alpha_tex_uv(t, x, y, size, size, color, u0, v0, u1, v1); else gfx_alpha_tex_rot(t, x, y, size, size, r, color, u0, v0, u1, v1);
 }
 void icon_draw(const char *name, float x, float y, float size, uint32_t color) { icon_draw_rot(name, x, y, size, color, 0); }
