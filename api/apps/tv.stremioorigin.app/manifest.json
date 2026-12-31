@@ -1,14 +1,14 @@
 {
   "id": "tv.stremioorigin.app",
-  "version": "1.0.16",
+  "version": "1.2.2",
   "type": "native",
   "title": "Stremio Origin",
-  "appDescription": "1.0.16: HLS-Vorabrufe und Wiederholungen brechen die laufende Konverterausgabe nicht mehr ab. Echte Seeks verwerfen alte wartende Arbeit; bei durchgehendem TS zählt die neueste Positionsanfrage. Native Pufferautomatik bleibt erhalten.",
+  "appDescription": "Inoffizieller Fork auf Basis des unveränderten Origin 1.2.1: Im Modus Convert wird die gewählte DTS-Spur vor einem automatischen Tonspurwechsel zur AC3-Konvertierung angeboten. Auto und Off unverändert.",
   "iconUri": "https://raw.githubusercontent.com/pacev93/stremio/homebrew/icon.png",
-  "sourceUrl": "https://github.com/pacev93/stremio/tree/2c1f9e17c9037bd7661b1b0957cf4361090e7b9a",
+  "sourceUrl": "https://github.com/pacev93/stremio/tree/d6724911166e9d935cbea69f832622d737614963",
   "rootRequired": false,
-  "ipkUrl": "https://raw.githubusercontent.com/pacev93/stremio/homebrew/tv.stremioorigin.app_1.0.16_arm.ipk",
+  "ipkUrl": "https://raw.githubusercontent.com/pacev93/stremio/homebrew/tv.stremioorigin.app_1.2.2_arm.ipk",
   "ipkHash": {
-    "sha256": "6bcf332f749f85c9f7db22389dd78076b1b52c54e7e4d25157e6ea31abb3e5a3"
+    "sha256": "02253c53b4eaa0ef57af8ceaa5061e004a694791d43b07270b8ba04ed46ca782"
   }
 }

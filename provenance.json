@@ -1,183 +1,40 @@
 {
-  "sourceCommit": "2c1f9e17c9037bd7661b1b0957cf4361090e7b9a",
+  "version": "1.2.2",
   "upstream": "stremio-origin/webos",
-  "upstreamCommit": "051818e55cf38caed42d597fbcb05bdd3fc5bbd9",
-  "upstreamVersion": "1.0.0",
-  "upstreamIpkSha256": "949d4eabafb7290258eae8ad9e405e7f8f31f4c030071039258f382ca7769a42",
-  "ipkSha256": "6bcf332f749f85c9f7db22389dd78076b1b52c54e7e4d25157e6ea31abb3e5a3",
-  "applicationPayloadChanges": [
-    "stremioorigin",
-    "appinfo.json (version only)"
-  ],
+  "upstreamVersion": "1.2.1",
+  "upstreamCommit": "e1e99aaa8f97377f98ad588c192db43072861fc5",
+  "sourceCommit": "d6724911166e9d935cbea69f832622d737614963",
+  "previousSourceCommit": "2c1f9e17c9037bd7661b1b0957cf4361090e7b9a",
+  "previousHomebrewCommit": "32959389713c0668a5df4bbd9a285e818d90d6a7",
+  "upstreamIpkSha256": "c67fd17c3e72a0a11a8f5c65a706a32520ebd50a0d0a4027ef3e69ffb0e971f4",
+  "upstreamBinarySha256": "c5d9575a7e20e1c1c6a3f434b1c146a3dda6729144490e82e4d9ab8270e89330",
+  "binarySha256": "eed9f1f45fdc3ab2623b848c6ebcf2e91357a37804d0d7ac9752e828dffc0ee2",
+  "ipkSha256": "02253c53b4eaa0ef57af8ceaa5061e004a694791d43b07270b8ba04ed46ca782",
+  "ipkBytes": 9838438,
   "productionSourceChanges": [
-    "src/core/net.c and net.h: existing complete-206 range fix retained; existing header proxy now reuses complete upstream responses in four exclusively leased curl sessions isolated by URL/non-Range headers; independent temporary overflow handles preserve seek concurrency; no body cache",
-    "src/core/app.c and app.h: wheel-only cursor; cancel lost presses and reassert hidden image; active return still idles",
-    "src/main.c: refresh logical input and drawable/video geometry on SIZE_CHANGED; existing lifecycle dispatch retained",
-    "src/platform/plat.h and mac/plat_mac.c: existing image interface; document SDL input-based return recovery",
-    "src/platform/webos/plat_webos.c: one-shot SDL_RaiseWindow after confirmed return; loop guard; deferred SDL_SetCursor(NULL) redraw with own mouse focus; preserve raw pointer recovery",
-    "src/platform/webos/video_webos.c: existing geometry rebind and native load payload retained; after existing seek debounce notify only the matching indexed converter before issuing native seek; no indexed media/converter reload",
-    "src/core/hproxy.c and hproxy.h: retain 4-MiB reader and 8-MiB recent ring; HLS prefetch/retries no longer stop active output; exact-playlist native seek signal plus mutex-protected generation reject stale queued work; newest continuous TS request wins even with delayed headers",
-    "src/core/mkvsubs.c and mkvsubs.h: subtitle harvesting only on demand",
-    "src/screens/player.c and player.h: existing seek and DTS decisions retained; defer external subtitle discovery while Off, cancel stale results/retries on Off, retain cast lists for their video, and report actual header-proxy route in existing buffer statistics",
-    "src/core/subs.c: reuse known URL/size hashes for subsequent queries; supplied stream hash takes precedence; failed hash reads are not cached",
-    "src/core/cast.c and cast.h: distinguish explicit tracks? requests from automatic read-only state polling; wire messages unchanged"
+    "src/screens/player.c: only explicit DTS Convert mode attempts conversion of the current selected track before automatic fallback.",
+    "pkg/appinfo.json: version bump to 1.2.2; original app ID retained."
   ],
-  "transportScenariosPassed": 12,
-  "tvPlaybackValidated": false,
-  "tvCursorValidated": false,
-  "version": "1.0.16",
-  "packagePermissionEntriesVerified": 330,
-  "packagePermissionReference": "upstream 1.0.0",
-  "tvStartupValidated": false,
-  "cursorStrategy": "Separate one-shot native activation latch after explicit deactivation and confirmed foreground/navigation; consume before Raise; focus churn cannot retry until wheel/button interaction; force NULL redraw only with app mouse focus; preserve wheel-only wake",
-  "tvFeedback": {
-    "1.0.2": {
-      "streaming": "User reports buffering appears resolved",
-      "cursor": "User reports system-wide suppression requiring TV restart; change withdrawn"
-    },
-    "1.0.4": {
-      "dtsForce": "User confirms DTS to Dolby conversion works as requested",
-      "play": "Separate Magic Remote Play fails, including direct AAC/AC3 playback; Pause works",
-      "cursor": "Hides as requested but small motion reactivates it during arrow-key use"
-    },
-    "before-1.0.6": {
-      "streaming": "User reports remaining stalls around 60 Mbps and occasionally 35 Mbps, independent of audio; built-in LAN port",
-      "cursorPreference": "After hide, wake only on wheel rotation; never wake on movement"
-    },
-    "1.0.6": {
-      "bufferOverride": "User reports sound dropouts and other problems; requests complete withdrawal and native automatic buffering",
-      "furtherChanges": "User requests options and evaluation before implementation"
-    },
-    "before-1.0.8": {
-      "version": "Earlier screenshot shows 1.0.6; version of later cursor/seek reports not confirmed",
-      "cursor": "After prolonged use sometimes visible and unresponsive; no identical TV trace captured",
-      "seek": "One backward seek left video frozen with audio continuing; restarting the stream helped"
-    },
-    "after-1.0.8": {
-      "version": "Follow-up after release 1.0.8; installed TV version not separately captured",
-      "cursor": "After system settings or prolonged use pointer stays visible and cannot click; arrows and OK still operate the app",
-      "seek": "Full stream reload even on small seeks is disruptive; unconditional reload withdrawn in 1.0.9"
-    },
-    "after-1.0.9": {
-      "version": "Follow-up after release 1.0.9; installed TV version not separately captured",
-      "cursor": "Pointer no longer operates at all; once visible it stays visible without functionality",
-      "response": "Remove foreground-service poll entirely; input addressed to the app window recovers stale background state"
-    },
-    "after-1.0.10": {
-      "cursor": "Hidden pointer -> LG quick settings -> Back leaves visible, nonfunctional pointer; screensaver can hide image but only pointer moves after reactivation, no app hover or clicks",
-      "authorization": "User requests functional patch without diagnostic build; log and evaluate next if this fails"
-    },
-    "after-1.0.11": {
-      "cursor": "Also fails after a fresh start without LG quick settings: revived pointer remains visible and cannot operate app",
-      "authorization": "User explicitly requests functional bug fixing and rejects diagnostic build/UI"
-    },
-    "after-1.0.12": {
-      "cursor": "Normal wheel/arrow operation works; LG settings open/close leaves visible nonfunctional cursor even without video, while keys work",
-      "authorization": "User approves one-shot native activation plus cursor redraw after read-only source analysis; no diagnostic UI"
-    },
-    "after-1.0.13": {
-      "streaming": "User reports recurrent buffering even at lower bitrates and without Dolby Vision or DTS conversion; cannot reproduce with original Stremio client",
-      "subtitles": "User keeps subtitles off; background requests were not observable to the user",
-      "authorization": "User approves first three streaming-plan steps: identify actual route, reuse existing proxy connections, defer unnecessary subtitle/hash reads; shared read-ahead cache deferred"
-    },
-    "after-1.0.14": {
-      "version": "Discussion after publication; no claim that installed TV version was separately confirmed",
-      "streaming": "User recalls live stats comparison in another work instance showing small approximately 2-MiB requests in Origin but not official Stremio; raw trace unavailable here",
-      "authorization": "User requests modest efficient data-fetch change; converter reader enlargement selected with native-direct limitation stated before implementation"
-    },
-    "after-1.0.15": {
-      "streaming": "User still reports buffering with same files/conditions only in Origin",
-      "route": "User reports local conversion or conversion / headers during failing stream; HLS versus indexless TS not established by this label",
-      "authorization": "User says continue the functional converter fix after route selection",
-      "tvValidation": "No 1.0.16 playback result yet"
-    }
-  },
-  "playKeyStatus": "Native private LG SDL scancode 450 mapped to Play; separate Pause and normalised toggle retained; CX event capture pending",
-  "cursorScenariosPassed": 32,
-  "realDesktopSdlCursorScenariosPassed": 24,
-  "cursorBackendScenariosPassed": 8,
-  "audioPolicyScenariosPassed": 14,
-  "mediaKeyScenariosPassed": 4,
-  "audioValidationScope": "Actual player decisions with stubbed media/transport boundaries; no media decoding or TV playback",
-  "playKeyReference": "https://github.com/GLinnik21/plx-native/blob/579f44b97c7de6cc5274e76983eb608f638a7747/docs/remote-keys.md",
-  "tvPlayKeyValidated": false,
-  "tvBufferEffectValidated": false,
-  "nativeBufferPolicy": {
-    "mode": "upstream automatic",
-    "userBufferCtrl": false,
-    "overrideRemoved": true,
-    "oldSavedOverrideIgnored": true,
-    "nativeVideoSource": "Geometry rebind on drawable resize; native buffer payload unchanged from upstream 1.0.0",
-    "sharedReadAheadCacheAdded": false
-  },
-  "restoredOriginalFiles": [
-    "src/screens/settings.c",
-    "assets/i18n/de.json"
+  "packagingMethod": "Original verified official IPK. Minimal ARM control-flow patch equivalent to the source change, original opaque binary data, libraries, and assets left byte-identical; ELF file offsets adjusted while retaining all existing virtual addresses. No private configuration read or extracted.",
+  "applicationPayloadChanges": [
+    "stremioorigin (DTS priority branch plus relocated file offsets, no other original code modified)",
+    "appinfo.json (version)",
+    "packageinfo.json (version)"
   ],
-  "releaseChecks": {
-    "armBuild": "passed",
-    "converterScheduling": "13 controlled concurrent cases passed; 1.0.15 regression reproduced; muxer/socket boundaries controlled, no TV decoding",
-    "seek": "20 passed for 1.0.16; native hook submitted only after debounce and with media session",
-    "converterReader": "12 real-HTTP cases plus old-reader comparison passed for 1.0.16; exact 32-MiB comparison remains 19 -> 11 requests",
-    "audio": "14 passed for 1.0.16; no real audio decoding",
-    "retainedValidation": "115 earlier cases: 32 cursor, 24 focus, 6 geometry, 4 media keys, 9 MKV, 17 subtitle/hash/cast, 12 range, 11 proxy",
-    "package": "330 original data entry modes, unchanged resources/libraries, both original embedded key definitions and final binary verified"
-  },
-  "furtherStreamingOptions": "HLS prefetch/seek scheduling and obsolete TS work fixed in 1.0.16. Existing 4-MiB converter input, 8-MiB recent ring, header-proxy reuse and subtitle demand control retained. Native direct path and shared read-ahead architecture remain separate; no native buffer threshold override.",
-  "binarySha256": "e8e08487d6dba1daab7f31f29c8e94f5e458e731f434217df10285de4e58e98c",
-  "seekScenariosPassed": 20,
-  "mkvWorkerScenariosPassed": 9,
-  "totalRegressionScenariosPassed": 174,
-  "tvSeekValidated": false,
-  "seekStrategy": "Existing debounced native seek for direct/HLS; immediately before actual native seek notify only matching active indexed converter to cancel current work and invalidate queued generations. No indexed native/converter reload. Existing indexless timed-TS native reopen retained; newest queued TS request wins.",
-  "subtitleStrategy": "Defer external lists/hash-dependent addon searches with default subtitles Off until explicit subtitle selection or explicit phone tracks?; automatic phone state polling is read-only. Off invalidates later answers/retries and auto-selection. Keep MKV audio/DV/chapter metadata, on-demand embedded text, temporary sync reference and known-hash memo.",
-  "foregroundScenariosPassed": 24,
-  "foregroundValidationScope": "24 controlled focus cases, 32 cursor image/input/backend cases, 6 geometry and 18 seek cases; actual CX SDL/compositor events not observed",
-  "scenariosRunForThisRelease": 59,
-  "withdrawnForegroundPollingVersion": "1.0.9",
-  "discardedCursorApproaches": [
-    "Global cursor visibility/input switches from early releases",
-    "Foreground-service polling from 1.0.9",
-    "Treating visible cursor or keyboard focus alone as proof of pointer ownership",
-    "1.0.11 pointer leave/enter ownership state machine after regression in ordinary hide/wake"
+  "controlChanges": [
+    "Version",
+    "Installed-Size"
   ],
-  "geometryScenariosPassed": 6,
-  "nativeActivationReference": "https://github.com/webosbrew/SDL-webOS/blob/8f8da641e197c97a48c46c065e9a69941657bc29/src/video/wayland/SDL_waylandwindow.c#L1617",
-  "ipkBytes": 5382144,
-  "upstreamPipeScenariosPassed": 11,
-  "subtitleDemandHashCastScenariosPassed": 17,
-  "streamingValidationScope": "Controlled production converter locking/generation/framing and actual native seek hook, plus real HTTP input and existing DTS decisions. Old second-ahead cancellation reproduced on 1.0.15; corrected locally. Actual CX request pattern and effect on buffering not captured/validated.",
-  "httpRouteObservation": "Existing buffer stats distinguish direct / HTTP header proxy / conversion with headers; no stream URL or credential in new route log",
-  "converterReaderScenariosPassed": 12,
-  "converterReaderPolicy": {
-    "startupBytes": 524288,
-    "sequentialBytes": 4194304,
-    "recentRingBytes": 8388608,
-    "ringPlusIncomingPayloadBytes": 12582912,
-    "fetchMode": "synchronous on cache miss; no new prefetch thread or proxy",
-    "timeoutMs": 15000,
-    "nativeDirectFetchChanged": false,
-    "tvPerformanceValidated": false
-  },
-  "converterReaderComparison": {
-    "sourceBytesRead": 33554432,
-    "previousVersion": "1.0.14",
-    "previousRequestCount": 19,
-    "requestCount": 11,
-    "upstreamConnectionsEach": 1,
-    "byteExact": true,
-    "headerProxyAlsoVerified": true,
-    "scope": "local deterministic HTTP; no TV decoding or throughput benchmark"
-  },
-  "playerSourceUnchangedFromVersion": "1.0.14",
-  "converterSchedulingScenariosPassed": 13,
-  "converterSchedulingPolicy": {
-    "hlsSegmentRequests": "serialized without cancellation based on segment number; multiple-ahead, duplicate and backward requests may be prefetches/retries",
-    "seekSignal": "exact active indexed playlist URL, at actual native seek submission after existing 350 ms debounce",
-    "obsoleteQueuedWork": "generation check with stop/dead admission under same mutex",
-    "continuousTs": "newest request generation wins; existing timed media reopen preserved",
-    "newSegmentCache": false,
-    "indexedConverterRestartOnSeek": false,
-    "nativeLoadPayloadChanged": false
+  "validation": {
+    "sourceBaseline": "unwanted track-switch reproduced",
+    "sourcePolicyScenarios": 8,
+    "armControlFlowScenarios": 108,
+    "archiveDataEntries": 2357,
+    "archiveEntryModesAndMetadata": "passed",
+    "unchangedOriginalOpaqueBytes": "passed",
+    "elfRelocationAdjacency": "passed",
+    "tvPlaybackValidated": false,
+    "fullSourceBuild": false,
+    "scope": "Controlled source and ARM instruction-level tests with original media/codec call boundaries stubbed; actual LG CX playback not verified."
   }
 }
